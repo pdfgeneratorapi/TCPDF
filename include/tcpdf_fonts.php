@@ -1675,6 +1675,10 @@ class TCPDF_FONTS {
 	 * Return the ToUnicode CMap of a symbolic standard font: Symbol or ZapfDingbats, as the core
 	 * font or as the font embedded in PDF/A mode. Their glyph names are not Unicode names, so
 	 * without it the text drawn with them cannot be extracted (PDF/UA-1, ISO 14289-1, 7.21.7).
+	 * Every code from 0x01 to 0xFF is mapped. A code the font has no glyph for is mapped to the
+	 * character TCPDF writes as that code (see UTF8ArrToLatin1Arr()), so that text such as a
+	 * y with diaeresis written in ZapfDingbats (0xFF) still has a Unicode value. Code 0x00 is left out,
+	 * as U+0000 is not a valid ToUnicode value.
 	 * @param string $type font type
 	 * @param string $name font name
 	 * @return string|false ToUnicode CMap, or false for any other font.
@@ -1687,11 +1691,26 @@ class TCPDF_FONTS {
 			'Type1' => array('pdfasymbol' => 'symbol', 'pdfazapfdingbats' => 'zapfdingbats'),
 		);
 		$name = strtolower($name);
+		if ($type == 'Type1') {
+			// AddFont() names an artificial bold or italic style variation "Name,Bold" and so on:
+			// the glyphs and their codes are those of the font itself
+			$name = preg_replace('/,(bold|italic|bolditalic)$/', '', $name);
+		}
 		if (!isset($families[$type][$name])) {
 			return false;
 		}
+		// codes without a glyph: the character that UTF8ArrToLatin1Arr() writes as the code
+		$fallback = array();
+		for ($code = 0x01; $code <= 0xFF; ++$code) {
+			$fallback[$code] = $code;
+		}
+		foreach (TCPDF_FONT_DATA::$uni_utf8tolatin as $unicode => $code) {
+			$fallback[$code] = $unicode;
+		}
+		$map = TCPDF_FONT_DATA::$symbolic_unicode[$families[$type][$name]] + $fallback;
+		ksort($map);
 		$chars = array();
-		foreach (TCPDF_FONT_DATA::$symbolic_unicode[$families[$type][$name]] as $code => $unicode) {
+		foreach ($map as $code => $unicode) {
 			$chars[] = sprintf('<%02x> <%04x>', $code, $unicode);
 		}
 		$cmap = '/CIDInit /ProcSet findresource begin'."\n".'12 dict begin'."\n".'begincmap'."\n";
