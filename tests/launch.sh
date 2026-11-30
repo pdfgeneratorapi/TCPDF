@@ -339,7 +339,8 @@ else
     fi
     # The page is not tagged, so it is not PDF/UA: only the font rule is checked
     UA_OUTPUT="$(docker run -v $TEMP_FOLDER:/data --quiet --rm -w /data/ pdfix/verapdf-validation:latest validate --flavour ua1 --format 'json' -i 'output.pdf' || true)"
-    UA_FONT_FAILURES="$(echo "$UA_OUTPUT" | jq '[.report.jobs[0].validationResult[0].details.ruleSummaries[] | select(.clause == "7.21.7" and .ruleStatus == "FAILED")] | length' 2> /dev/null || true)"
+    # A report with a result but no list of rule summaries has no failed rule
+    UA_FONT_FAILURES="$(echo "$UA_OUTPUT" | jq '.report.jobs[0].validationResult[0] | if (.compliant | type) == "boolean" then [(.details.ruleSummaries // [])[] | select(.clause == "7.21.7" and .ruleStatus == "FAILED")] | length else error("no result") end' 2> /dev/null || true)"
     case "$UA_FONT_FAILURES" in
         0)
             echo "Pdf passes PDF/UA-1 7.21.7 (ToUnicode): tests/symbolic_font_tounicode.php"
