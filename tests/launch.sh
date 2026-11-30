@@ -308,6 +308,56 @@ else
     fi
 fi
 
+echo "File: tests/symbolic_font_tounicode.php"
+${PHP_BINARY} -n \
+    -d date.timezone=UTC \
+    ${BCMATH_EXT} \
+    ${CURL_EXT} \
+    -d display_errors=on \
+    -d error_reporting=-1 \
+    -d memory_limit=1G \
+    "${TESTS_DIR}/symbolic_font_tounicode.php" "${OUTPUT_FILE}"
+if [ $? -gt 0 ]; then
+    FAILED_FLAG=1
+    echo "File-run-failed: tests/symbolic_font_tounicode.php"
+else
+    # A validator that does not run, or output that is not a veraPDF report, is a failure:
+    # only an explicit result counts as a pass
+    VALIDATION_OUTPUT="$(docker run -v $TEMP_FOLDER:/data --quiet --rm -w /data/ pdfix/verapdf-validation:latest validate --format 'json' -i 'output.pdf' || true)"
+    VALIDATION_RESULT="$(echo "$VALIDATION_OUTPUT" | jq '.report.jobs[0].validationResult[0].compliant' 2> /dev/null || true)"
+    if [ "$VALIDATION_RESULT" = "true" ]; then
+        VALIDATION_PROFILE="$(echo "$VALIDATION_OUTPUT" | jq '.report.jobs[0].validationResult[0].profileName')"
+        echo "Pdf validated with $VALIDATION_PROFILE: tests/symbolic_font_tounicode.php"
+    elif [ "$VALIDATION_RESULT" = "false" ]; then
+        FAILED_FLAG=1
+        echo "Generated pdf file failed validation: tests/symbolic_font_tounicode.php"
+        echo "$VALIDATION_OUTPUT"
+    else
+        FAILED_FLAG=1
+        echo "veraPDF gave no PDF/A result: tests/symbolic_font_tounicode.php"
+        echo "$VALIDATION_OUTPUT"
+    fi
+    # The page is not tagged, so it is not PDF/UA: only the font rule is checked
+    UA_OUTPUT="$(docker run -v $TEMP_FOLDER:/data --quiet --rm -w /data/ pdfix/verapdf-validation:latest validate --flavour ua1 --format 'json' -i 'output.pdf' || true)"
+    # A report with a result but no list of rule summaries has no failed rule
+    UA_FONT_FAILURES="$(echo "$UA_OUTPUT" | jq '.report.jobs[0].validationResult[0] | if (.compliant | type) == "boolean" then [(.details.ruleSummaries // [])[] | select(.clause == "7.21.7" and .ruleStatus == "FAILED")] | length else error("no result") end' 2> /dev/null || true)"
+    case "$UA_FONT_FAILURES" in
+        0)
+            echo "Pdf passes PDF/UA-1 7.21.7 (ToUnicode): tests/symbolic_font_tounicode.php"
+            ;;
+        '' | *[!0-9]*)
+            FAILED_FLAG=1
+            echo "veraPDF gave no PDF/UA-1 result: tests/symbolic_font_tounicode.php"
+            echo "$UA_OUTPUT"
+            ;;
+        *)
+            FAILED_FLAG=1
+            echo "Generated pdf file fails PDF/UA-1 7.21.7 (ToUnicode): tests/symbolic_font_tounicode.php"
+            echo "$UA_OUTPUT" | jq '.report.jobs[0].validationResult[0].details.ruleSummaries[] | select(.clause == "7.21.7")'
+            ;;
+    esac
+fi
+
 for ACROFORM_RUN in "" "without-helvetica"; do
     echo "File: tests/acroform_default_font.php ${ACROFORM_RUN}"
     ${PHP_BINARY} -n \
